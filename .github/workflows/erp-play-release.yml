@@ -76,6 +76,15 @@ jobs:
           key: gradle-deps-${{ hashFiles('app/mobile-app/package-lock.json') }}
           restore-keys: gradle-deps-
 
+      # NDK and CMake are public Google downloads that Gradle otherwise installs every run.
+      - name: Cache Android NDK and CMake
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-ndk-27.1.12297006-cmake-3.22.1
+
       - name: Check version matches the commit
         env:
           VERSION: ${{ inputs.version }}
@@ -92,10 +101,11 @@ jobs:
 
       - name: Build release bundle
         working-directory: app/mobile-app/android
+        # Prints each task as it runs, so the long C++ compile doesn't look stuck.
         # Only ARM ABIs: every Play phone is ARM, x86 builds only matter for emulators.
         # Halves the C++ compile time. More heap avoids slow garbage collection.
         run: >-
-          ./gradlew bundleRelease --no-daemon --console=plain -q --parallel
+          ./gradlew bundleRelease --no-daemon --console=plain --parallel
           -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
           "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC"
           -Dorg.gradle.workers.max=4
