@@ -1,0 +1,132 @@
+# Builds the Brew Attendance Android app from the PRIVATE MaximaPlus/maximaplus.attendance repo
+# and uploads it to Google Play. Started by `npm run app:publish` in mobile-app.
+#
+# This repo is public: no token, key or password may ever be written in this file.
+# Everything secret comes from Settings > Secrets and variables > Actions:
+#   ATTENDANCE_REPO_TOKEN     fine-grained PAT, read-only "Contents" on maximaplus.attendance
+#   PLAY_SERVICE_ACCOUNT_JSON Google Play service account key (the whole JSON), shared with
+#                             the ERP workflow; in Play Console it needs release access to
+#                             Brew Attendance too.
+#
+# Run logs of a public repo are public: nothing here prints source, env values or files,
+# and the .aab is never uploaded as an artifact.
+name: Brew Attendance Play Store release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version name, also used as the release name
+        required: true
+      ref:
+        description: Commit or branch of maximaplus.attendance to build
+        required: true
+        default: main
+      notes:
+        description: Release notes (en-US)
+        required: true
+      track:
+        description: Play track
+        type: choice
+        default: production
+        options: [production, beta, alpha, internal]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attendance-play-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app/mobile-app
+    steps:
+      - name: Check out private app repo
+        uses: actions/checkout@v4
+        with:
+          repository: MaximaPlus/maximaplus.attendance
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.ATTENDANCE_REPO_TOKEN }}
+          path: app
+          persist-credentials: false
+
+      # Caches below hold only public downloads (npm tarballs, Gradle dependency jars).
+      # Never cache node_modules, android/ or Gradle build-cache: those contain the private
+      # app code, and in a public repo fork pull requests can restore caches.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/mobile-app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cache Gradle downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: gradle-deps-${{ hashFiles('app/mobile-app/package-lock.json') }}
+          restore-keys: gradle-deps-
+
+      # NDK and CMake are public Google downloads that Gradle otherwise installs every run.
+      - name: Cache Android NDK and CMake
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-ndk-27.1.12297006-cmake-3.22.1
+
+      - name: Check version matches the commit
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          grep -q "\"version\": \"$VERSION\"" app.json || { echo "::error::app.json at this commit is not version $VERSION"; exit 1; }
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund --loglevel=error
+
+      - name: Prebuild and configure signing
+        env:
+          CI: '1'
+        run: npm run prebuild
+
+      - name: Build release bundle
+        working-directory: app/mobile-app/android
+        # Prints each task as it runs, so the long C++ compile doesn't look stuck.
+        # Only ARM ABIs: every Play phone is ARM, x86 builds only matter for emulators.
+        # Halves the C++ compile time. More heap avoids slow garbage collection.
+        run: >-
+          ./gradlew bundleRelease --no-daemon --console=plain --parallel
+          -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+          "-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC"
+          -Dorg.gradle.workers.max=4
+
+      - name: Write release notes
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/whatsnew"
+          printf '%s' "$NOTES" > "$GITHUB_WORKSPACE/whatsnew/whatsnew-en-US"
+
+      - name: Upload to Google Play
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.maximaplus.brewattendance
+          releaseFiles: app/mobile-app/android/app/build/outputs/bundle/release/app-release.aab
+          releaseName: ${{ inputs.version }}
+          track: ${{ inputs.track }}
+          status: completed
+          whatsNewDirectory: whatsnew
+
