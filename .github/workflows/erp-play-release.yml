@@ -1,9 +1,9 @@
-# Builds the MaxPlus ERP Android app from the PRIVATE MaximaPlus/maximaplus.main repo
+# Builds the MaxPlus ERP Android app from the PRIVATE MaximaPlus/ERP repo
 # and uploads it to Google Play. Started by `npm run app:publish` in mobile-app.
 #
 # This repo is public: no token, key or password may ever be written in this file.
 # Everything secret comes from Settings > Secrets and variables > Actions:
-#   ERP_REPO_TOKEN            fine-grained PAT, read-only "Contents" on maximaplus.main
+#   ERP_REPO_TOKEN            fine-grained PAT, read-only "Contents" on ERP
 #   PLAY_SERVICE_ACCOUNT_JSON Google Play service account key (the whole JSON)
 #
 # Run logs of a public repo are public: nothing here prints source, env values or files,
@@ -17,7 +17,7 @@ on:
         description: Version name, also used as the release name
         required: true
       ref:
-        description: Commit or branch of maximaplus.main to build
+        description: Commit or branch of ERP to build
         required: true
         default: main
       notes:
@@ -47,7 +47,7 @@ jobs:
       - name: Check out private app repo
         uses: actions/checkout@v4
         with:
-          repository: MaximaPlus/maximaplus.main
+          repository: MaximaPlus/ERP
           ref: ${{ inputs.ref }}
           token: ${{ secrets.ERP_REPO_TOKEN }}
           path: app
